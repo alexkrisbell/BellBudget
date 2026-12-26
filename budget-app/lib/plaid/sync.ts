@@ -3,6 +3,7 @@ import { plaidClient } from './client'
 import { createAdminClient } from '@/lib/supabase/server'
 import { categorizeBatch } from '@/lib/categorization/engine'
 import { createNotification } from '@/lib/notifications/create'
+import { isNewPaycheck } from '@/lib/notifications/paychecks'
 import { monthRange } from '@/lib/dateRange'
 import { fetchCategoryActuals } from '@/lib/categoryActuals'
 import { updateAccountBalances } from '@/lib/plaid/balances'
@@ -152,10 +153,13 @@ async function runSync(itemId: string): Promise<SyncResult> {
       const { data: inserted, error } = await supabase
         .from('transactions')
         .upsert(rows, { onConflict: 'plaid_transaction_id', ignoreDuplicates: true })
-        .select('id')
+        .select('plaid_transaction_id')
       if (!error) {
-        result.added += inserted?.length ?? 0
-        await triggerNotifications(supabase, item.household_id, data.added as PlaidTransaction[])
+        const insertedIds = new Set((inserted ?? []).map((r) => r.plaid_transaction_id))
+        const newRows = rows.filter((r) => insertedIds.has(r.plaid_transaction_id))
+        result.added += newRows.length
+        // Only genuinely new rows: a full re-sync re-sends every old deposit.
+        if (newRows.length > 0) await triggerNotifications(supabase, item.household_id, newRows)
       }
     }
 
@@ -256,24 +260,33 @@ async function notifySyncFailure(itemId: string, error: unknown) {
 
 type AdminClient = ReturnType<typeof createAdminClient>
 
+interface NewTransaction {
+  amount: number
+  merchant_name: string | null
+  description: string
+  date: string
+  pending: boolean
+  excluded: boolean
+}
+
 async function triggerNotifications(
   supabase: AdminClient,
   householdId: string,
-  added: PlaidTransaction[]
+  added: NewTransaction[]
 ) {
   const now = new Date()
   const month = now.getMonth() + 1
   const year = now.getFullYear()
 
-  // 1. Paycheck notifications — income transactions over $500
-  const paychecks = added.filter((tx) => tx.amount < 0 && Math.abs(tx.amount) >= 500)
+  // 1. Paycheck notifications
+  const paychecks = added.filter((tx) => isNewPaycheck(tx))
   for (const tx of paychecks) {
     await createNotification({
       householdId,
       type: 'paycheck',
       title: 'Paycheck received',
-      body: `${tx.merchant_name ?? tx.name}: $${Math.abs(tx.amount).toLocaleString()} deposited`,
-      metadata: { amount: Math.abs(tx.amount), merchant: tx.merchant_name ?? tx.name },
+      body: `${tx.merchant_name ?? tx.description}: $${Math.abs(tx.amount).toLocaleString()} deposited`,
+      metadata: { amount: Math.abs(tx.amount), merchant: tx.merchant_name ?? tx.description },
     })
   }
 

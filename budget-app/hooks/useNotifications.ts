@@ -71,6 +71,6 @@ export async function markNotificationRead(id: string) {
   await fetch(`/api/notifications/${id}/read`, { method: 'POST' })
 }
 
-export async function markAllRead(notifications: Notification[]) {
-  await Promise.all(notifications.map((n) => markNotificationRead(n.id)))
+export async function markAllRead() {
+  await fetch('/api/notifications', { method: 'POST' })
 }

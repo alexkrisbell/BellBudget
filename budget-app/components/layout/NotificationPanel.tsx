@@ -48,7 +48,7 @@ export function NotificationPanel({ open, onClose, notifications }: Props) {
   }
 
   async function handleMarkAllRead() {
-    await markAllRead(notifications)
+    await markAllRead()
     setNotifCount(0)
     queryClient.invalidateQueries({ queryKey: ['notifications'] })
   }
