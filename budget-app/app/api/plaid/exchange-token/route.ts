@@ -1,3 +1,4 @@
+import { after } from 'next/server'
 import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { plaidClient } from '@/lib/plaid/client'
 import { syncTransactions } from '@/lib/plaid/sync'
@@ -171,9 +172,11 @@ export async function POST(request: Request) {
       console.error('Initial balance fetch failed:', err)
     }
 
-    // Trigger sync (non-blocking)
-    syncTransactions(plaidItemId).catch((err) =>
-      console.error('Sync failed for item', plaidItemId, err)
+    // after() keeps the function alive until the first sync finishes
+    after(() =>
+      syncTransactions(plaidItemId).catch((err) =>
+        console.error('Sync failed for item', plaidItemId, err)
+      )
     )
 
     return Response.json({ plaid_item_id: plaidItemId }, { status: existingItem ? 200 : 201 })

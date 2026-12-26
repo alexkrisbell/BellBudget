@@ -1,3 +1,4 @@
+import { after } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import { syncTransactions } from '@/lib/plaid/sync'
 import { verifyPlaidWebhook } from '@/lib/plaid/webhookVerification'
@@ -31,9 +32,12 @@ export async function POST(request: Request) {
         .single()
 
       if (plaidItem) {
-        // Non-blocking sync
-        syncTransactions(plaidItem.id).catch((err) =>
-          console.error('Webhook sync failed for item', plaidItem.id, err)
+        // after() replies to Plaid right away but keeps the function alive;
+        // a bare un-awaited call gets stopped once the response is sent.
+        after(() =>
+          syncTransactions(plaidItem.id).catch((err) =>
+            console.error('Webhook sync failed for item', plaidItem.id, err)
+          )
         )
       }
     }
