@@ -108,6 +108,65 @@ describe('computeNetWorthData', () => {
     expect(result.points).toEqual([{ date: '2026-05-01', netWorth: 50000 }])
   })
 
+  describe('days when investments did not sync', () => {
+    const bank = (date: string, balance = 1000) => ({ date, balance, account: { type: 'depository' } })
+    const invest = (date: string, balance: number, is_active = true) => ({ date, balance, account: { is_active } })
+
+    it('carries the last full investment total forward and says how old it is', () => {
+      const result = computeNetWorthData({
+        snapshots: [bank('2026-10-01'), bank('2026-10-02'), bank('2026-10-03'), bank('2026-10-04')],
+        investmentSnapshots: [
+          invest('2026-10-01', 300),
+          invest('2026-10-01', 200),
+          invest('2026-10-04', 350),
+          invest('2026-10-04', 250),
+        ],
+      })
+      expect(result.points).toEqual([
+        { date: '2026-10-01', netWorth: 1500 },
+        { date: '2026-10-02', netWorth: 1500, investmentsAsOf: '2026-10-01' },
+        { date: '2026-10-03', netWorth: 1500, investmentsAsOf: '2026-10-01' },
+        { date: '2026-10-04', netWorth: 1600 },
+      ])
+      expect(result.investmentsAsOf).toBeNull()
+    })
+
+    it('flags the current value when the latest day is using an older balance', () => {
+      const result = computeNetWorthData({
+        snapshots: [bank('2026-10-01'), bank('2026-10-05')],
+        investmentSnapshots: [invest('2026-10-01', 500)],
+      })
+      expect(result.current).toBe(1500)
+      expect(result.investmentsAsOf).toBe('2026-10-01')
+    })
+
+    it('does not add investments to days before they were first tracked', () => {
+      const result = computeNetWorthData({
+        snapshots: [bank('2026-09-01'), bank('2026-10-01')],
+        investmentSnapshots: [invest('2026-10-01', 500)],
+      })
+      expect(result.points.map((p) => p.netWorth)).toEqual([1000, 1500])
+    })
+
+    it('uses a sync from before the window without adding a point for it', () => {
+      const result = computeNetWorthData({
+        snapshots: [bank('2026-11-01')],
+        investmentSnapshots: [invest('2026-10-01', 500)],
+        startDate: '2026-11-01',
+      })
+      expect(result.points).toEqual([{ date: '2026-11-01', netWorth: 1500, investmentsAsOf: '2026-10-01' }])
+    })
+
+    it('stops carrying the balance once investments are disconnected', () => {
+      const result = computeNetWorthData({
+        snapshots: [bank('2026-10-01'), bank('2026-10-02'), bank('2026-10-03'), bank('2026-10-04')],
+        investmentSnapshots: [invest('2026-10-01', 500, false), invest('2026-10-03', 600, false)],
+      })
+      expect(result.points.map((p) => p.netWorth)).toEqual([1500, 1500, 1600, 1000])
+      expect(result.investmentsAsOf).toBeNull()
+    })
+  })
+
   it('works without investmentSnapshots at all (optional field, backward compatible)', () => {
     const result = computeNetWorthData({
       snapshots: [{ date: '2026-05-01', balance: 1000, account: { type: 'depository' } }],

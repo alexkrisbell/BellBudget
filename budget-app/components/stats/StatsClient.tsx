@@ -19,6 +19,7 @@ import { useStats } from '@/hooks/useStats'
 import { useNetWorth } from '@/hooks/useNetWorth'
 import { useAppStore } from '@/store/appStore'
 import type { StatsData } from '@/lib/stats/compute'
+import { netWorthTooltipLabel } from '@/lib/netWorth/tooltipLabel'
 import type { NetWorthData } from '@/lib/netWorth/compute'
 
 const WINDOW_OPTIONS = [3, 6, 12] as const
@@ -149,12 +150,15 @@ export function StatsClient({ initialData, initialNetWorth, initialMonths }: Pro
             <p className="text-sm font-medium text-slate-600 mb-1">Net worth over time</p>
             {netWorthPoints.length >= 2 ? (
               <>
-                <p className="text-xs text-slate-400 mb-4">Assets (including investments) minus credit card and loan balances.</p>
+                <p className="text-xs text-slate-400 mb-4">
+                  Assets (including investments) minus credit card and loan balances.
+                  {netWorth?.investmentsAsOf && ` Includes Schwab as of ${formatShortDate(netWorth.investmentsAsOf)}.`}
+                </p>
                 <ResponsiveContainer width="100%" height={240}>
                   <LineChart data={netWorthPoints} margin={{ top: 4, right: 8, left: 8, bottom: 0 }}>
                     <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#94a3b8' }} axisLine={{ stroke: '#e2e8f0' }} tickLine={false} />
                     <YAxis tick={{ fontSize: 12, fill: '#94a3b8' }} axisLine={false} tickLine={false} width={64} tickFormatter={(v: number) => formatCurrency(v)} />
-                    <Tooltip formatter={(value) => formatCurrency(Number(value))} contentStyle={{ fontSize: 13, borderRadius: 8, borderColor: '#e2e8f0' }} />
+                    <Tooltip labelFormatter={netWorthTooltipLabel} formatter={(value) => formatCurrency(Number(value))} contentStyle={{ fontSize: 13, borderRadius: 8, borderColor: '#e2e8f0' }} />
                     <Line type="monotone" dataKey="netWorth" stroke="#6366f1" strokeWidth={2} dot={{ r: 3, fill: '#6366f1' }} />
                   </LineChart>
                 </ResponsiveContainer>

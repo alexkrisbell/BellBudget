@@ -92,11 +92,15 @@ export async function GET(request: NextRequest) {
     return redirectTo('/accounts?schwab_error=connect_failed')
   }
 
-  // Best-effort, non-blocking — connection is already saved, so a sync
-  // hiccup here shouldn't turn a successful connect into an error page.
-  syncSchwabHoldings(member.household_id).then((result) => {
+  // Awaited because Vercel stops the function once the redirect is sent, which
+  // cut a background sync off midway. The connection is already saved, so a
+  // sync hiccup shouldn't turn a successful connect into an error page.
+  try {
+    const result = await syncSchwabHoldings(member.household_id)
     if (!result.ok) console.error('Initial Schwab sync failed:', result.error)
-  })
+  } catch (err) {
+    console.error('Initial Schwab sync failed:', err)
+  }
 
   return redirectTo('/accounts?schwab_connected=1')
 }

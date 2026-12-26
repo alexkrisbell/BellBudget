@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip } from 'recharts'
 import { cn, formatCurrency, formatShortDate } from '@/lib/utils'
+import { netWorthTooltipLabel } from '@/lib/netWorth/tooltipLabel'
 import type { NetWorthData } from '@/lib/netWorth/compute'
 
 interface Props {
@@ -32,6 +33,11 @@ export function NetWorthCard({ netWorth }: Props) {
               {formatCurrency(netWorth.changeAmount)}
             </p>
           )}
+          {netWorth.investmentsAsOf && (
+            <p className="text-xs text-slate-400 mt-0.5">
+              Includes Schwab as of {formatShortDate(netWorth.investmentsAsOf)}
+            </p>
+          )}
         </div>
         <ChevronDown className={cn('h-5 w-5 text-slate-400 transition-transform', expanded && 'rotate-180')} />
       </button>
@@ -54,7 +60,7 @@ export function NetWorthCard({ netWorth }: Props) {
                   width={64}
                   tickFormatter={(v: number) => formatCurrency(v)}
                 />
-                <Tooltip
+                <Tooltip labelFormatter={netWorthTooltipLabel}
                   formatter={(value) => formatCurrency(Number(value))}
                   contentStyle={{ fontSize: 13, borderRadius: 8, borderColor: '#e2e8f0' }}
                 />
