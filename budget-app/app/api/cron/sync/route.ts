@@ -18,9 +18,8 @@ export async function GET(request: Request) {
     ? await Promise.allSettled(items.map((item: { id: string }) => syncTransactions(item.id)))
     : []
 
-  // Schwab's refresh token rotates and resets its 7-day expiry on every use,
-  // so running this in the same daily cron as Plaid is what keeps the
-  // connection alive indefinitely without the user re-authenticating.
+  // Daily is also what guarantees a warning before the 7-day Schwab login
+  // expires — syncing can't extend it (see lib/schwab/oauth.ts).
   const schwabResults = connections && connections.length > 0
     ? await Promise.allSettled(
         connections.map((c: { household_id: string }) => syncSchwabHoldings(c.household_id))

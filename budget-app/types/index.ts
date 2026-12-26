@@ -74,6 +74,7 @@ export interface BrokerageConnection {
   household_id: string
   provider: 'schwab'
   status: 'active' | 'error' | 'requires_reauth'
+  refresh_token_expires_at: string
   last_synced_at: string | null
   created_at: string
   // access_token_vault_id / refresh_token_vault_id are UUIDs referencing vault.secrets — never sent to client

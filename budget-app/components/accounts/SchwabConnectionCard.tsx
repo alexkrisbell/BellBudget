@@ -9,6 +9,7 @@ import type { BrokerageConnection, InvestmentAccount } from '@/types'
 interface Props {
   initialConnection: BrokerageConnection | null
   initialAccounts: InvestmentAccount[]
+  loginExpiringSoon: boolean
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -17,10 +18,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   connect_failed: 'Failed to connect to Schwab — try again.',
 }
 
-export function SchwabConnectionCard({ initialConnection, initialAccounts }: Props) {
+export function SchwabConnectionCard({ initialConnection: connection, initialAccounts, loginExpiringSoon }: Props) {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const [connection] = useState(initialConnection)
   const [disconnecting, setDisconnecting] = useState(false)
   const [error, setError] = useState<string | null>(
     () => {
@@ -33,6 +33,8 @@ export function SchwabConnectionCard({ initialConnection, initialAccounts }: Pro
   // the comment in lib/schwab/sync.ts. Adding cash_balance on top would
   // double-count it.
   const totalValue = initialAccounts.reduce((sum, acc) => sum + (acc.market_value ?? 0), 0)
+
+  const needsReconnect = connection?.status === 'requires_reauth'
 
   async function handleDisconnect() {
     if (!confirm('Disconnect Schwab? Bell Bucks will stop syncing your investment balances.')) return
@@ -74,15 +76,23 @@ export function SchwabConnectionCard({ initialConnection, initialAccounts }: Pro
               <div>
                 <p className="text-sm font-medium text-slate-700">Schwab</p>
                 <p className="text-xs text-slate-400">
-                  {connection.status === 'requires_reauth'
-                    ? 'Needs to be reconnected'
+                  {needsReconnect
+                    ? 'Login expired — reconnect to resume syncing'
                     : initialAccounts.length > 0
                       ? `${initialAccounts.length} account${initialAccounts.length === 1 ? '' : 's'} · $${totalValue.toLocaleString(undefined, { maximumFractionDigits: 0 })}`
                       : 'Connected'}
                 </p>
+                {connection.last_synced_at && (
+                  <p className="text-xs text-slate-400" suppressHydrationWarning>
+                    Synced {new Date(connection.last_synced_at).toLocaleDateString()}
+                  </p>
+                )}
+                {loginExpiringSoon && !needsReconnect && (
+                  <p className="text-xs text-amber-600">Weekly Schwab login expires soon</p>
+                )}
               </div>
             </div>
-            {connection.status === 'requires_reauth' ? (
+            {needsReconnect || loginExpiringSoon ? (
               <a href="/api/schwab/authorize">
                 <Button size="sm" variant="outline">
                   <RefreshCcw className="size-3.5" />

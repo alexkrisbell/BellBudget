@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto'
 import { SCHWAB_OAUTH_BASE, getSchwabAppKey, getSchwabAppSecret, getSchwabRedirectUri } from './client'
+import { isExpiredSchwabLogin } from './expiry'
 
 export interface SchwabTokenResponse {
   access_token: string
@@ -81,11 +82,14 @@ export async function exchangeSchwabCode(code: string): Promise<SchwabTokenRespo
   return res.json()
 }
 
-// Schwab rotates the refresh token on every use and resets its 7-day clock
-// from the moment it's used — so a sync that refreshes at least once a week
-// keeps the connection alive indefinitely without the user doing anything.
-// Only a sync that's been failing for close to 7 days straight should ever
-// need to prompt the user to reconnect.
+export class SchwabLoginExpiredError extends Error {
+  constructor() {
+    super('Your Schwab login has expired. Tap Reconnect to sign in again.')
+  }
+}
+
+// Schwab logins hard-expire 7 days after the user signs in. Refreshing gets a
+// new access token but does NOT extend that window — only signing in again does.
 export async function refreshSchwabToken(refreshToken: string): Promise<SchwabTokenResponse> {
   const res = await fetch(`${SCHWAB_OAUTH_BASE}/token`, {
     method: 'POST',
@@ -99,7 +103,9 @@ export async function refreshSchwabToken(refreshToken: string): Promise<SchwabTo
     }),
   })
   if (!res.ok) {
-    throw new Error(`Schwab token refresh failed (${res.status}): ${await res.text()}`)
+    const body = await res.text()
+    if (isExpiredSchwabLogin(body)) throw new SchwabLoginExpiredError()
+    throw new Error(`Schwab token refresh failed (${res.status}): ${body}`)
   }
   return res.json()
 }

@@ -1,5 +1,6 @@
 import type { createClient } from '@/lib/supabase/server'
 import { normalizeMerchant } from '@/lib/categorization/rules'
+import { fetchAllRows } from '@/lib/supabase/fetchAllRows'
 import { trailingMonths, monthRange } from '@/lib/dateRange'
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>
@@ -51,16 +52,20 @@ export async function fetchRecurringBillsRawData({
   const months = trailingMonths(LOOKBACK_MONTHS)
   const { start } = monthRange(months[0].month, months[0].year)
 
-  const { data } = await supabase
-    .from('transactions')
-    .select('merchant_name, description, amount, date, category:categories(id,name,icon,color)')
-    .eq('household_id', householdId)
-    .eq('is_income', false)
-    .eq('excluded', false)
-    .eq('pending', false)
-    .gte('date', start)
+  const transactions = await fetchAllRows((from, to) =>
+    supabase
+      .from('transactions')
+      .select('merchant_name, description, amount, date, category:categories(id,name,icon,color)')
+      .eq('household_id', householdId)
+      .eq('is_income', false)
+      .eq('excluded', false)
+      .eq('pending', false)
+      .gte('date', start)
+      .order('id')
+      .range(from, to)
+  )
 
-  return { transactions: data ?? [] }
+  return { transactions }
 }
 
 export interface RecurringBill {

@@ -1,5 +1,6 @@
 import type { createClient } from '@/lib/supabase/server'
 import { monthRange, trailingMonths } from '@/lib/dateRange'
+import { fetchAllRows } from '@/lib/supabase/fetchAllRows'
 import { resolveIsIncome } from '@/lib/incomeResolution'
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>
@@ -32,16 +33,20 @@ export async function fetchStatsRawData({
   const { start } = monthRange(months[0].month, months[0].year)
   const { end } = monthRange(months.at(-1)!.month, months.at(-1)!.year)
 
-  const { data } = await supabase
-    .from('transactions')
-    .select('date, amount, is_income, category:categories(is_income)')
-    .eq('household_id', householdId)
-    .eq('excluded', false)
-    .eq('pending', false)
-    .gte('date', start)
-    .lt('date', end)
+  const transactions = await fetchAllRows((from, to) =>
+    supabase
+      .from('transactions')
+      .select('date, amount, is_income, category:categories(is_income)')
+      .eq('household_id', householdId)
+      .eq('excluded', false)
+      .eq('pending', false)
+      .gte('date', start)
+      .lt('date', end)
+      .order('id')
+      .range(from, to)
+  )
 
-  return { transactions: data ?? [] }
+  return { transactions }
 }
 
 export interface MonthStat {

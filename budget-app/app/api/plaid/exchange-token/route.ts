@@ -73,10 +73,14 @@ export async function POST(request: Request) {
 
     if (existingItem) {
       // Update the vault with the new access token (handles re-auth and accidental re-connects)
-      await admin.rpc('vault_update_plaid_token', {
+      const { error: vaultError } = await admin.rpc('vault_update_plaid_token', {
         p_secret_id: existingItem.access_token_vault_id,
         p_access_token: access_token,
       })
+      if (vaultError) {
+        console.error('Vault update error:', vaultError)
+        return Response.json({ error: 'Failed to securely store access token.' }, { status: 500 })
+      }
 
       await admin
         .from('plaid_items')

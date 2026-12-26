@@ -2,7 +2,9 @@ import { createAdminClient } from '@/lib/supabase/server'
 import { createNotification } from '@/lib/notifications/create'
 import { classifyTransaction } from '@/lib/investments/classify'
 import { SCHWAB_API_BASE } from './client'
-import { refreshSchwabToken } from './oauth'
+import { refreshSchwabToken, SchwabLoginExpiredError } from './oauth'
+import { updateSchwabTokens } from './tokens'
+import { SCHWAB_LOGIN_LIFETIME_MS, isSchwabLoginExpiringSoon } from './expiry'
 
 type AdminClient = ReturnType<typeof createAdminClient>
 
@@ -61,8 +63,8 @@ export interface SchwabSyncResult {
 
 // Always refreshes before syncing rather than reusing a cached access token —
 // Schwab access tokens only live ~30 min so a once-daily cron would find them
-// expired anyway, and refreshing on every sync is what keeps the refresh
-// token's 7-day window rolling forward indefinitely (see lib/schwab/oauth.ts).
+// expired anyway. This doesn't extend the 7-day login (see lib/schwab/oauth.ts),
+// so refresh_token_expires_at is only ever set when the user signs in.
 //
 // Returns a result instead of throwing/swallowing internally — a previous
 // version caught its own errors and just logged them, so every caller
@@ -73,7 +75,7 @@ export async function syncSchwabHoldings(householdId: string): Promise<SchwabSyn
 
   const { data: connection } = await admin
     .from('brokerage_connections')
-    .select('id, refresh_token_vault_id, access_token_vault_id')
+    .select('id, refresh_token_vault_id, access_token_vault_id, refresh_token_expires_at')
     .eq('household_id', householdId)
     .eq('provider', 'schwab')
     .single()
@@ -89,30 +91,24 @@ export async function syncSchwabHoldings(householdId: string): Promise<SchwabSyn
     const tokens = await refreshSchwabToken(refreshToken as string)
     accessToken = tokens.access_token
 
-    await admin.rpc('vault_update_schwab_token', {
-      p_secret_id: connection.access_token_vault_id,
-      p_token: tokens.access_token,
-    })
-    await admin.rpc('vault_update_schwab_token', {
-      p_secret_id: connection.refresh_token_vault_id,
-      p_token: tokens.refresh_token,
-    })
+    await updateSchwabTokens(admin, connection, tokens)
 
-    const now = Date.now()
     await admin
       .from('brokerage_connections')
       .update({
-        access_token_expires_at: new Date(now + tokens.expires_in * 1000).toISOString(),
-        refresh_token_expires_at: new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        access_token_expires_at: new Date(Date.now() + tokens.expires_in * 1000).toISOString(),
         status: 'active',
         error_code: null,
         updated_at: new Date().toISOString(),
       })
       .eq('id', connection.id)
+
+    await warnBeforeLoginExpires(admin, householdId, connection.refresh_token_expires_at)
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Token refresh failed.'
     console.error(`[syncSchwabHoldings] refresh failed for household ${householdId}:`, err)
-    await handleRefreshFailure(admin, householdId, connection.id)
+    // Anything else (Schwab downtime, a network blip) just retries next sync.
+    if (err instanceof SchwabLoginExpiredError) await markLoginExpired(admin, householdId, connection.id)
     return { ok: false, error: message }
   }
 
@@ -130,35 +126,39 @@ export async function syncSchwabHoldings(householdId: string): Promise<SchwabSyn
   }
 }
 
-async function handleRefreshFailure(admin: AdminClient, householdId: string, connectionId: string): Promise<void> {
-  const { data: connection } = await admin
-    .from('brokerage_connections')
-    .select('refresh_token_expires_at, status')
-    .eq('id', connectionId)
-    .single()
-  if (!connection) return
-
-  const expiresAt = new Date(connection.refresh_token_expires_at).getTime()
-  const daysUntilExpiry = (expiresAt - Date.now()) / (24 * 60 * 60 * 1000)
-
-  // Refresh can fail transiently (Schwab downtime, a network blip) — only
-  // surface a reconnect prompt once the 7-day window is genuinely at risk,
-  // not on the first failed attempt.
-  if (daysUntilExpiry > 2 && connection.status === 'active') return
-
+async function markLoginExpired(admin: AdminClient, householdId: string, connectionId: string): Promise<void> {
   await admin
     .from('brokerage_connections')
     .update({ status: 'requires_reauth', updated_at: new Date().toISOString() })
     .eq('id', connectionId)
 
-  if (connection.status !== 'requires_reauth') {
-    await createNotification({
-      householdId,
-      type: 'schwab_reconnect_required',
-      title: 'Reconnect Schwab',
-      body: 'Your Schwab connection needs to be reconnected before it expires.',
-    })
-  }
+  await createNotification({
+    householdId,
+    type: 'schwab_reconnect_required',
+    title: 'Reconnect Schwab',
+    body: 'Your Schwab login has expired. Reconnect on the Accounts page to keep your investments up to date.',
+  })
+}
+
+async function warnBeforeLoginExpires(admin: AdminClient, householdId: string, expiresAt: string): Promise<void> {
+  if (!isSchwabLoginExpiringSoon(expiresAt)) return
+
+  // One warning per login: anything newer than this login's start is about it.
+  const loginStartedAt = new Date(new Date(expiresAt).getTime() - SCHWAB_LOGIN_LIFETIME_MS).toISOString()
+  const { count, error } = await admin
+    .from('notifications')
+    .select('id', { count: 'exact', head: true })
+    .eq('household_id', householdId)
+    .eq('type', 'schwab_reconnect_required')
+    .gte('created_at', loginStartedAt)
+  if (error || (count ?? 0) > 0) return
+
+  await createNotification({
+    householdId,
+    type: 'schwab_reconnect_required',
+    title: 'Schwab login expires soon',
+    body: 'Schwab requires a new sign-in every 7 days. Reconnect on the Accounts page to avoid a gap.',
+  })
 }
 
 async function fetchAndStoreHoldings(

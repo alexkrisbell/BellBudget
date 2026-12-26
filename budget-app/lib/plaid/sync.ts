@@ -147,11 +147,14 @@ async function runSync(itemId: string): Promise<SyncResult> {
         }
       })
 
-      const { error } = await supabase
+      // With ignoreDuplicates, only rows actually inserted come back — a full
+      // re-sync re-sends everything, so rows.length would overcount "new".
+      const { data: inserted, error } = await supabase
         .from('transactions')
         .upsert(rows, { onConflict: 'plaid_transaction_id', ignoreDuplicates: true })
+        .select('id')
       if (!error) {
-        result.added += rows.length
+        result.added += inserted?.length ?? 0
         await triggerNotifications(supabase, item.household_id, data.added as PlaidTransaction[])
       }
     }

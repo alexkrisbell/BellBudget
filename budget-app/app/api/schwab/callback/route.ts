@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { exchangeSchwabCode, verifySchwabState } from '@/lib/schwab/oauth'
+import { updateSchwabTokens } from '@/lib/schwab/tokens'
+import { SCHWAB_LOGIN_LIFETIME_MS } from '@/lib/schwab/expiry'
 import { syncSchwabHoldings } from '@/lib/schwab/sync'
 
 export async function GET(request: NextRequest) {
@@ -48,19 +50,12 @@ export async function GET(request: NextRequest) {
       .maybeSingle()
 
     if (existing) {
-      await admin.rpc('vault_update_schwab_token', {
-        p_secret_id: existing.access_token_vault_id,
-        p_token: tokens.access_token,
-      })
-      await admin.rpc('vault_update_schwab_token', {
-        p_secret_id: existing.refresh_token_vault_id,
-        p_token: tokens.refresh_token,
-      })
+      await updateSchwabTokens(admin, existing, tokens)
       await admin
         .from('brokerage_connections')
         .update({
           access_token_expires_at: new Date(now + tokens.expires_in * 1000).toISOString(),
-          refresh_token_expires_at: new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString(),
+          refresh_token_expires_at: new Date(now + SCHWAB_LOGIN_LIFETIME_MS).toISOString(),
           status: 'active',
           error_code: null,
           connected_by_user_id: user.id,
@@ -87,7 +82,7 @@ export async function GET(request: NextRequest) {
         access_token_vault_id: accessVaultId,
         refresh_token_vault_id: refreshVaultId,
         access_token_expires_at: new Date(now + tokens.expires_in * 1000).toISOString(),
-        refresh_token_expires_at: new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        refresh_token_expires_at: new Date(now + SCHWAB_LOGIN_LIFETIME_MS).toISOString(),
         status: 'active',
         connected_by_user_id: user.id,
       })

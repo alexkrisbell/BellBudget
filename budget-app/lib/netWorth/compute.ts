@@ -1,4 +1,5 @@
 import type { createClient } from '@/lib/supabase/server'
+import { fetchAllRows } from '@/lib/supabase/fetchAllRows'
 import { monthRange, trailingMonths } from '@/lib/dateRange'
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>
@@ -37,22 +38,30 @@ export async function fetchNetWorthRawData({
   const months = trailingMonths(monthsBack)
   const { start } = monthRange(months[0].month, months[0].year)
 
-  const [{ data }, { data: investmentData }] = await Promise.all([
-    supabase
-      .from('account_balance_snapshots')
-      .select('date, balance, account:accounts(type)')
-      .eq('household_id', householdId)
-      .gte('date', start)
-      .order('date', { ascending: true }),
-    supabase
-      .from('investment_account_balance_snapshots')
-      .select('date, balance')
-      .eq('household_id', householdId)
-      .gte('date', start)
-      .order('date', { ascending: true }),
+  const [snapshots, investmentSnapshots] = await Promise.all([
+    fetchAllRows((from, to) =>
+      supabase
+        .from('account_balance_snapshots')
+        .select('date, balance, account:accounts(type)')
+        .eq('household_id', householdId)
+        .gte('date', start)
+        .order('date', { ascending: true })
+        .order('id')
+        .range(from, to)
+    ),
+    fetchAllRows((from, to) =>
+      supabase
+        .from('investment_account_balance_snapshots')
+        .select('date, balance')
+        .eq('household_id', householdId)
+        .gte('date', start)
+        .order('date', { ascending: true })
+        .order('id')
+        .range(from, to)
+    ),
   ])
 
-  return { snapshots: data ?? [], investmentSnapshots: investmentData ?? [] }
+  return { snapshots, investmentSnapshots }
 }
 
 export interface NetWorthPoint {

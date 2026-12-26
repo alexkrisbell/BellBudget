@@ -5,6 +5,7 @@ import { AccountCard } from '@/components/accounts/AccountCard'
 import { PlaidLinkButton } from '@/components/accounts/PlaidLinkButton'
 import { SyncButton } from '@/components/accounts/SyncButton'
 import { SchwabConnectionCard } from '@/components/accounts/SchwabConnectionCard'
+import { isSchwabLoginExpiringSoon } from '@/lib/schwab/expiry'
 import type { Account, PlaidItem, BrokerageConnection, InvestmentAccount } from '@/types'
 
 interface AccountGroup {
@@ -30,7 +31,6 @@ export default async function AccountsPage() {
     { data: plaidItems },
     { data: accounts },
     { data: householdMembers },
-    { data: txCounts },
     { data: brokerageConnection },
     { data: investmentAccounts },
   ] = await Promise.all([
@@ -51,15 +51,9 @@ export default async function AccountsPage() {
       .from('household_members')
       .select('user_id, users(full_name)')
       .eq('household_id', member.household_id),
-    // Count transactions per account so we can show sync status
-    supabase
-      .from('transactions')
-      .select('account_id')
-      .eq('household_id', member.household_id)
-      .eq('excluded', false),
     supabase
       .from('brokerage_connections')
-      .select('id, household_id, provider, status, last_synced_at, created_at')
+      .select('id, household_id, provider, status, refresh_token_expires_at, last_synced_at, created_at')
       .eq('household_id', member.household_id)
       .eq('provider', 'schwab')
       .maybeSingle(),
@@ -77,13 +71,20 @@ export default async function AccountsPage() {
     if (name) memberNameById[m.user_id] = name
   }
 
-  // Count transactions per account_id
-  const txCountByAccountId: Record<string, number> = {}
-  for (const tx of txCounts ?? []) {
-    if (tx.account_id) {
-      txCountByAccountId[tx.account_id] = (txCountByAccountId[tx.account_id] ?? 0) + 1
-    }
-  }
+  // Counted in the database: fetching the rows to count them silently stops at
+  // Supabase's 1,000-row limit, which made newer accounts look unsynced.
+  const txCountByAccountId: Record<string, number> = Object.fromEntries(
+    await Promise.all(
+      (accounts ?? []).map(async (acc: Account) => {
+        const { count } = await supabase
+          .from('transactions')
+          .select('id', { count: 'exact', head: true })
+          .eq('account_id', acc.id)
+          .eq('excluded', false)
+        return [acc.id, count ?? 0] as const
+      })
+    )
+  )
 
   // Group accounts by plaid_item_id
   const accountsByItem = (accounts ?? []).reduce(
@@ -140,6 +141,9 @@ export default async function AccountsPage() {
         <SchwabConnectionCard
           initialConnection={brokerageConnection as BrokerageConnection | null}
           initialAccounts={(investmentAccounts ?? []) as InvestmentAccount[]}
+          loginExpiringSoon={
+            brokerageConnection ? isSchwabLoginExpiringSoon(brokerageConnection.refresh_token_expires_at) : false
+          }
         />
       </Suspense>
 
