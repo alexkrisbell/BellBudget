@@ -62,6 +62,7 @@ export interface Account {
   official_name: string | null
   type: 'depository' | 'credit' | 'loan' | 'investment'
   subtype: string | null
+  mask?: string | null
   current_balance: number | null
   available_balance: number | null
   balance_updated_at: string | null

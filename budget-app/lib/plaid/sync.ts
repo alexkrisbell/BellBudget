@@ -6,6 +6,7 @@ import { createNotification } from '@/lib/notifications/create'
 import { isNewPaycheck } from '@/lib/notifications/paychecks'
 import { monthRange } from '@/lib/dateRange'
 import { fetchCategoryActuals } from '@/lib/categoryActuals'
+import { hideReplacedHistory } from '@/lib/plaid/duplicates'
 import { updateAccountBalances } from '@/lib/plaid/balances'
 import type { RemovedTransaction, Transaction as PlaidTransaction } from 'plaid'
 
@@ -72,7 +73,7 @@ async function runSync(itemId: string): Promise<SyncResult> {
   // Fetch the plaid_item row (includes vault id + cursor)
   const { data: item, error: itemError } = await supabase
     .from('plaid_items')
-    .select('id, household_id, plaid_item_id, access_token_vault_id, cursor, status')
+    .select('id, household_id, plaid_item_id, institution_id, access_token_vault_id, cursor, status')
     .eq('id', itemId)
     .single()
 
@@ -119,15 +120,17 @@ async function runSync(itemId: string): Promise<SyncResult> {
     })
     const data = response.data
 
-    // Process added transactions
-    if (data.added.length > 0) {
+    // Process added transactions. Accounts skipped at connect time (already
+    // connected by someone else in the household) aren't in the map.
+    const added = (data.added as PlaidTransaction[]).filter((tx) => accountByPlaidId.has(tx.account_id))
+    if (added.length > 0) {
       const categorizationResults = await categorizeBatch(
-        data.added as PlaidTransaction[],
+        added,
         item.household_id,
         categoryByName
       )
 
-      const rows = (data.added as PlaidTransaction[]).map((tx) => {
+      const rows = added.map((tx) => {
         const cat = categorizationResults.get(tx.transaction_id)
         return {
           account_id: accountByPlaidId.get(tx.account_id) ?? null,
@@ -159,7 +162,11 @@ async function runSync(itemId: string): Promise<SyncResult> {
         const newRows = rows.filter((r) => insertedIds.has(r.plaid_transaction_id))
         result.added += newRows.length
         // Only genuinely new rows: a full re-sync re-sends every old deposit.
-        if (newRows.length > 0) await triggerNotifications(supabase, item.household_id, newRows)
+        if (newRows.length > 0) {
+          // Before notifying, so replaced history can't trip a budget alert.
+          await hideReplacedHistory(supabase, item.household_id, item.institution_id, item.id)
+          await triggerNotifications(supabase, item.household_id, newRows)
+        }
       }
     }
 

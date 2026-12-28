@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useCallback, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import { usePlaidLink } from 'react-plaid-link'
 import type { PlaidLinkOnSuccess, PlaidLinkOnEvent } from 'react-plaid-link'
 import { Button } from '@/components/ui/button'
@@ -11,9 +12,11 @@ interface Props {
 }
 
 export function PlaidLinkButton({ onSuccess }: Props) {
+  const router = useRouter()
   const [linkToken, setLinkToken] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
 
   const handleSuccess = useCallback<PlaidLinkOnSuccess>(
     async (public_token, metadata) => {
@@ -32,13 +35,21 @@ export function PlaidLinkButton({ onSuccess }: Props) {
               name: acc.name,
               type: acc.type,
               subtype: acc.subtype,
+              mask: acc.mask,
             })),
           }),
         })
         const data = await res.json()
         if (!res.ok) throw new Error(data.error ?? 'Failed to connect account.')
         sessionStorage.removeItem('plaid_link_token')
-        onSuccess?.()
+        const skipped: string[] = data.already_connected ?? []
+        setNotice(
+          'Connected. Transactions can take a few minutes to appear.' +
+            (skipped.length > 0 ? ` Already in your household, so not added again: ${skipped.join(', ')}.` : '')
+        )
+        // Without this the new bank doesn't show up, and it looks like it failed.
+        if (onSuccess) onSuccess()
+        else router.refresh()
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to connect account.')
       } finally {
@@ -46,7 +57,7 @@ export function PlaidLinkButton({ onSuccess }: Props) {
         setLinkToken(null)
       }
     },
-    [onSuccess]
+    [onSuccess, router]
   )
 
   const handleEvent = useCallback<PlaidLinkOnEvent>((eventName, metadata) => {
@@ -83,6 +94,7 @@ export function PlaidLinkButton({ onSuccess }: Props) {
   const handleClick = useCallback(async () => {
     setLoading(true)
     setError(null)
+    setNotice(null)
     try {
       const res = await fetch('/api/plaid/create-link-token', { method: 'POST' })
       const data = await res.json()
@@ -105,6 +117,7 @@ export function PlaidLinkButton({ onSuccess }: Props) {
       {error && (
         <p className="mt-2 text-sm text-red-600">{error}</p>
       )}
+      {notice && <p className="mt-2 text-sm text-slate-500">{notice}</p>}
     </div>
   )
 }

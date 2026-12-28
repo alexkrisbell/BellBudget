@@ -35,6 +35,7 @@ export async function updateAccountBalances(
       .update({
         current_balance: acc.balances.current ?? null,
         available_balance: acc.balances.available ?? null,
+        mask: acc.mask ?? null,
         balance_updated_at: new Date().toISOString(),
       })
       .eq('id', internalId)

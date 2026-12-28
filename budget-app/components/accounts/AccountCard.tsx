@@ -153,7 +153,7 @@ export function AccountCard({ group, txCount }: Props) {
   }
 
   async function disconnect() {
-    if (!confirm(`Disconnect ${instName}? Existing transactions will remain.`)) return
+    if (!confirm(`Disconnect ${instName}? Its past transactions stay in your budget and history.`)) return
     setDisconnecting(true)
     await fetch(`/api/plaid-items/${item.id}`, {
       method: 'PATCH',

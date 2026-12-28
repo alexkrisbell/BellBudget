@@ -37,6 +37,22 @@ export async function PATCH(
       .eq('id', id)
       .eq('household_id', member.household_id)
     if (error) return Response.json({ error: error.message }, { status: 500 })
+
+    // Stop its balances counting toward net worth from today on.
+    const { data: accounts, error: accountsError } = await admin
+      .from('accounts')
+      .update({ is_active: false })
+      .eq('plaid_item_id', id)
+      .eq('household_id', member.household_id)
+      .select('id')
+    if (accountsError) return Response.json({ error: accountsError.message }, { status: 500 })
+
+    await admin
+      .from('account_balance_snapshots')
+      .delete()
+      .in('account_id', (accounts ?? []).map((a) => a.id))
+      .eq('date', new Date().toISOString().slice(0, 10))
+
     return Response.json({ ok: true })
   }
 

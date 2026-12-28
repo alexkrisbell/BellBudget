@@ -3,6 +3,7 @@ import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { plaidClient } from '@/lib/plaid/client'
 import { syncTransactions } from '@/lib/plaid/sync'
 import { assertCanConnectNewAccount, ConnectionLimitError } from '@/lib/plaid/limits'
+import { findAlreadyConnected } from '@/lib/plaid/duplicates'
 import { updateAccountBalances } from '@/lib/plaid/balances'
 
 interface ExchangeTokenBody {
@@ -15,6 +16,7 @@ interface ExchangeTokenBody {
     official_name?: string | null
     type: string
     subtype?: string | null
+    mask?: string | null
     balances?: { current?: number | null; available?: number | null }
   }>
 }
@@ -52,6 +54,21 @@ export async function POST(request: Request) {
     // (reconnecting an existing, expired item goes through the separate
     // update-mode flow in create-link-token instead), so it's safe to gate here.
     await assertCanConnectNewAccount(admin, member.household_id)
+
+    // e.g. both spouses connecting the same joint account, which would count
+    // every transaction twice.
+    const { fresh, duplicates } = await findAlreadyConnected(
+      admin,
+      member.household_id,
+      institution_id,
+      accounts
+    )
+    if (accounts.length > 0 && fresh.length === 0) {
+      return Response.json(
+        { error: `These ${institution_name} accounts are already connected in your household, so there's nothing to add.` },
+        { status: 409 }
+      )
+    }
 
     // Exchange public token for access token
     const exchangeResponse = await plaidClient.itemPublicTokenExchange({
@@ -95,7 +112,7 @@ export async function POST(request: Request) {
         })
         .eq('id', existingItem.id)
 
-      const accountRows = accounts.map((acc) => ({
+      const accountRows = fresh.map((acc) => ({
         household_id: member.household_id,
         plaid_item_id: existingItem.id,
         plaid_account_id: acc.id,
@@ -103,6 +120,7 @@ export async function POST(request: Request) {
         official_name: acc.official_name ?? null,
         type: acc.type,
         subtype: acc.subtype ?? null,
+        mask: acc.mask ?? null,
         is_active: true,
       }))
 
@@ -142,7 +160,7 @@ export async function POST(request: Request) {
         return Response.json({ error: 'Failed to save account connection.' }, { status: 500 })
       }
 
-      const accountRows = accounts.map((acc) => ({
+      const accountRows = fresh.map((acc) => ({
         household_id: member.household_id,
         plaid_item_id: plaidItem.id,
         plaid_account_id: acc.id,
@@ -150,6 +168,7 @@ export async function POST(request: Request) {
         official_name: acc.official_name ?? null,
         type: acc.type,
         subtype: acc.subtype ?? null,
+        mask: acc.mask ?? null,
         is_active: true,
       }))
 
@@ -179,7 +198,10 @@ export async function POST(request: Request) {
       )
     )
 
-    return Response.json({ plaid_item_id: plaidItemId }, { status: existingItem ? 200 : 201 })
+    return Response.json(
+      { plaid_item_id: plaidItemId, already_connected: duplicates.map((acc) => acc.name) },
+      { status: existingItem ? 200 : 201 }
+    )
   } catch (err) {
     if (err instanceof ConnectionLimitError) {
       return Response.json({ error: err.message }, { status: 429 })

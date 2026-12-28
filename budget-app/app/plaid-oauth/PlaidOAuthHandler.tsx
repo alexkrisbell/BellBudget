@@ -35,6 +35,7 @@ export function PlaidOAuthHandler() {
             name: acc.name,
             type: acc.type,
             subtype: acc.subtype,
+            mask: acc.mask,
           })),
         }),
       })
