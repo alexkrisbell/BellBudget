@@ -35,6 +35,7 @@ export async function updateSession(request: NextRequest) {
   // Public paths that don't require auth — '/' is the marketing landing page
   const isAuthRoute =
     pathname === '/' ||
+    pathname === '/privacy' ||
     pathname.startsWith('/login') ||
     pathname.startsWith('/signup') ||
     pathname.startsWith('/check-email') ||
