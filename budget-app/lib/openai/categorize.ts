@@ -18,6 +18,9 @@ export async function batchCategorize(
   merchants: string[]
 ): Promise<Record<string, string>> {
   if (merchants.length === 0) return {}
+  // No key set: skip the AI step quietly. Rules and Plaid's categories still
+  // run first, and anything left over falls back to "Other".
+  if (!process.env.OPENAI_API_KEY) return {}
 
   const result: Record<string, string> = {}
 
